@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CleveTok3125 <CleveTok3125@gmail.com>
+Date: Wed, 6 May 2026 10:31:10 +0700
+Subject: [PATCH 3/7] chore(plugin-base): add placeholder plugin resources
+
+---
+ lib/plugin-base/src/main/res/raw/aboutlibraries.json | 1 +
+ lib/plugin-base/src/main/res/xml/plugin.xml          | 2 ++
+ 2 files changed, 3 insertions(+)
+ create mode 100644 lib/plugin-base/src/main/res/raw/aboutlibraries.json
+ create mode 100644 lib/plugin-base/src/main/res/xml/plugin.xml
+
+diff --git a/lib/plugin-base/src/main/res/raw/aboutlibraries.json b/lib/plugin-base/src/main/res/raw/aboutlibraries.json
+new file mode 100644
+index 00000000..fe51488c
+--- /dev/null
++++ b/lib/plugin-base/src/main/res/raw/aboutlibraries.json
+@@ -0,0 +1 @@
++[]
+diff --git a/lib/plugin-base/src/main/res/xml/plugin.xml b/lib/plugin-base/src/main/res/xml/plugin.xml
+new file mode 100644
+index 00000000..5c6649de
+--- /dev/null
++++ b/lib/plugin-base/src/main/res/xml/plugin.xml
+@@ -0,0 +1,2 @@
++<?xml version="1.0" encoding="utf-8"?>
++<plugin />

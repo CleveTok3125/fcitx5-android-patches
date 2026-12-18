@@ -1,0 +1,429 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CleveTok3125 <CleveTok3125@gmail.com>
+Date: Thu, 17 Dec 2026 22:33:17 +0700
+Subject: [PATCH 7/7] feat(keyboard): add configurable space swipe cursor
+
+Move space swipe cursor options into a dedicated settings section and add haptic, vibration amplitude, hold duration, and threshold controls.
+
+Enter selection mode by swiping on the top keyboard row, move the selection endpoints with the top two rows, and clamp movement to text bounds.
+---
+ .../fcitx5/android/data/InputFeedbacks.kt     | 23 +++++++
+ .../fcitx5/android/data/prefs/AppPrefs.kt     | 36 ++++++++++
+ .../android/input/FcitxInputMethodService.kt  | 53 +++++++++++++++
+ .../android/input/keyboard/BaseKeyboard.kt    | 65 ++++++++++++++++---
+ .../input/keyboard/CommonKeyActionListener.kt |  4 ++
+ .../input/keyboard/CustomGestureView.kt       | 10 ++-
+ .../android/input/keyboard/KeyAction.kt       |  9 +++
+ .../behavior/KeyboardSettingsFragment.kt      | 30 ++++++++-
+ app/src/main/res/values/strings.xml           |  5 ++
+ 9 files changed, 223 insertions(+), 12 deletions(-)
+
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/InputFeedbacks.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/InputFeedbacks.kt
+index fef6d17b..8623ec7f 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/data/InputFeedbacks.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/InputFeedbacks.kt
+@@ -47,6 +47,9 @@ object InputFeedbacks {
+     private val buttonLongPressVibrationMilliseconds by keyboardPrefs.buttonLongPressVibrationMilliseconds
+     private val buttonPressVibrationAmplitude by keyboardPrefs.buttonPressVibrationAmplitude
+     private val buttonLongPressVibrationAmplitude by keyboardPrefs.buttonLongPressVibrationAmplitude
++    private val spaceSwipeMoveCursorHaptic by keyboardPrefs.spaceSwipeMoveCursorHaptic
++    private val spaceSwipeCursorVibrationAmplitude by
++        keyboardPrefs.spaceSwipeCursorVibrationAmplitude
+ 
+     private val vibrator = appContext.vibrator
+ 
+@@ -104,6 +107,26 @@ object InputFeedbacks {
+         }
+     }
+ 
++    private const val SPACE_SWIPE_CURSOR_VIBRATION_DURATION_MS = 20L
++
++    @Suppress("DEPRECATION")
++    fun spaceSwipeCursorHapticFeedback(view: View) {
++        if (!spaceSwipeMoveCursorHaptic) return
++        val amplitude = spaceSwipeCursorVibrationAmplitude
++        if (hasAmplitudeControl && amplitude != 0) {
++            vibrator.vibrate(
++                VibrationEffect.createOneShot(
++                    SPACE_SWIPE_CURSOR_VIBRATION_DURATION_MS,
++                    amplitude
++                )
++            )
++        } else {
++            val flags = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or
++                    HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
++            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, flags)
++        }
++    }
++
+     enum class SoundEffect {
+         Standard, SpaceBar, Delete, Return
+     }
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/prefs/AppPrefs.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/prefs/AppPrefs.kt
+index bed1cbfe..6bbe5aed 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/data/prefs/AppPrefs.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/data/prefs/AppPrefs.kt
+@@ -177,6 +177,42 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
+         )
+         val spaceSwipeMoveCursor =
+             switch(R.string.space_swipe_move_cursor, "space_swipe_move_cursor", true)
++        val spaceSwipeMoveCursorHaptic = switch(
++            R.string.space_swipe_cursor_haptic,
++            "space_swipe_cursor_haptic",
++            true
++        ) { spaceSwipeMoveCursor.getValue() }
++        val spaceSwipeCursorVibrationAmplitude = int(
++            R.string.space_swipe_cursor_vibration_amplitude,
++            "space_swipe_cursor_vibration_amplitude",
++            0,
++            0,
++            255,
++            defaultLabel = R.string.system_default,
++            enableUiOn = {
++                spaceSwipeMoveCursor.getValue()
++                        && spaceSwipeMoveCursorHaptic.getValue()
++                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
++                        && appContext.vibrator.hasAmplitudeControl()
++            }
++        )
++        val spaceSwipeCursorHoldDuration = int(
++            R.string.space_swipe_cursor_hold_duration,
++            "space_swipe_cursor_hold_duration",
++            0,
++            0,
++            300,
++            "ms",
++            10
++        ) { spaceSwipeMoveCursor.getValue() }
++        val spaceSwipeCursorThreshold = int(
++            R.string.space_swipe_cursor_threshold,
++            "space_swipe_cursor_threshold",
++            10,
++            4,
++            64,
++            "dp"
++        ) { spaceSwipeMoveCursor.getValue() }
+         val showLangSwitchKey =
+             switch(R.string.show_lang_switch_key, "show_lang_switch_key", true)
+         val langSwitchKeyBehavior = enumList(
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
+index 697d1d39..894b2608 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
+@@ -65,6 +65,7 @@ import org.fcitx.fcitx5.android.data.theme.Theme
+ import org.fcitx.fcitx5.android.data.theme.ThemeManager
+ import org.fcitx.fcitx5.android.input.cursor.CursorRange
+ import org.fcitx.fcitx5.android.input.cursor.CursorTracker
++import org.fcitx.fcitx5.android.input.keyboard.KeyAction.SelectionCursor
+ import org.fcitx.fcitx5.android.utils.InputMethodUtil
+ import org.fcitx.fcitx5.android.utils.alpha
+ import org.fcitx.fcitx5.android.utils.forceShowSelf
+@@ -78,6 +79,7 @@ import splitties.bitflags.hasFlag
+ import splitties.dimensions.dp
+ import timber.log.Timber
+ import kotlin.math.max
++import kotlin.math.min
+ 
+ class FcitxInputMethodService : LifecycleInputMethodService() {
+ 
+@@ -121,6 +123,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+ 
+     private val selection = CursorTracker()
+ 
++    private var selectionFirstCursor = 0
++    private var selectionSecondCursor = 0
++    private var selectionModeActive = false
++
+     val currentInputSelection: CursorRange
+         get() = selection.latest
+ 
+@@ -535,6 +541,44 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+         currentInputConnection?.setSelection(end, end)
+     }
+ 
++    fun beginSelectionMode() {
++        val lastSelection = selection.latest
++        selectionFirstCursor = lastSelection.start
++        selectionSecondCursor = lastSelection.end
++        selectionModeActive = true
++    }
++
++    fun moveSelectionCursor(cursor: SelectionCursor, offset: Int) {
++        if (!selectionModeActive) beginSelectionMode()
++        val oldStart = min(selectionFirstCursor, selectionSecondCursor)
++        val oldEnd = max(selectionFirstCursor, selectionSecondCursor)
++        val oldCursor = when (cursor) {
++            SelectionCursor.First -> selectionFirstCursor
++            SelectionCursor.Second -> selectionSecondCursor
++        }
++        var newCursor = oldCursor + offset
++        currentInputConnection?.let { ic ->
++            if (newCursor > oldEnd) {
++                val needed = newCursor - oldEnd
++                val available = ic.getTextAfterCursor(needed, 0)?.length ?: needed
++                if (available < needed) newCursor = oldEnd + available
++            } else if (newCursor < oldStart) {
++                val needed = oldStart - newCursor
++                val available = ic.getTextBeforeCursor(needed, 0)?.length ?: needed
++                if (available < needed) newCursor = oldStart - available
++            }
++        }
++        newCursor = max(newCursor, 0)
++        when (cursor) {
++            SelectionCursor.First -> selectionFirstCursor = newCursor
++            SelectionCursor.Second -> selectionSecondCursor = newCursor
++        }
++        val start = min(selectionFirstCursor, selectionSecondCursor)
++        val end = max(selectionFirstCursor, selectionSecondCursor)
++        selection.predict(start, end)
++        currentInputConnection?.setSelection(start, end)
++    }
++
+     private lateinit var lastKnownConfig: Configuration
+ 
+     override fun onConfigurationChanged(newConfig: Configuration) {
+@@ -876,6 +920,15 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+         } else {
+             // cursor update can't match any prediction: it's treated as a user input
+             selection.resetTo(newSelStart, newSelEnd)
++            if (selectionModeActive) {
++                if (selectionFirstCursor <= selectionSecondCursor) {
++                    selectionFirstCursor = newSelStart
++                    selectionSecondCursor = newSelEnd
++                } else {
++                    selectionFirstCursor = newSelEnd
++                    selectionSecondCursor = newSelStart
++                }
++            }
+         }
+         // skip selection range update, we only care about selection cursor (zero width) here
+         if (newSelStart != newSelEnd) return
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
+index 5c2fef9b..5a739e64 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
+@@ -7,6 +7,7 @@ package org.fcitx.fcitx5.android.input.keyboard
+ import android.content.Context
+ import android.graphics.Rect
+ import android.view.MotionEvent
++import android.view.View
+ import androidx.annotation.CallSuper
+ import androidx.annotation.DrawableRes
+ import androidx.constraintlayout.widget.ConstraintLayout
+@@ -156,23 +157,67 @@ abstract class BaseKeyboard(
+                 swipeEnabled = spaceSwipeMoveCursor.getValue()
+                 swipeRepeatEnabled = true
+                 swipeThresholdX = selectionSwipeThreshold
++                swipeThresholdXProvider = {
++                    dp(prefs.keyboard.spaceSwipeCursorThreshold.getValue().toFloat())
++                }
++                swipeHoldDurationProvider = {
++                    prefs.keyboard.spaceSwipeCursorHoldDuration.getValue().toLong()
++                }
+                 swipeThresholdY = disabledSwipeThreshold
++                var selectionMode = false
+                 onGestureListener = OnGestureListener { view, event ->
+                     when (event.type) {
+-                        GestureType.Move -> when (val count = event.countX) {
+-                            0 -> false
+-                            else -> {
+-                                val sym =
+-                                    if (count > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
+-                                val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
+-                                repeat(count.absoluteValue) {
+-                                    onAction(action)
+-                                    if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
++                        GestureType.Down -> {
++                            selectionMode = false
++                            false
++                        }
++                        GestureType.Up -> {
++                            selectionMode = false
++                            false
++                        }
++                        GestureType.Move -> {
++                            val rowIndex = if (keyRows.size >= 2) {
++                                val rowTop = (view.parent as? View)?.top ?: 0
++                                val fingerY = rowTop + view.top + event.y
++                                keyRows.indexOfFirst { fingerY >= it.top && fingerY < it.bottom }
++                            } else -1
++                            val count = event.countX
++                            if (!selectionMode && rowIndex == 0) {
++                                selectionMode = true
++                                onAction(KeyAction.BeginSelectionModeAction)
++                                if (count == 0) {
++                                    InputFeedbacks.spaceSwipeCursorHapticFeedback(view)
++                                }
++                            }
++                            if (selectionMode) {
++                                if (count != 0) {
++                                    val cursor = when (rowIndex) {
++                                        0 -> KeyAction.SelectionCursor.Second
++                                        1 -> KeyAction.SelectionCursor.First
++                                        else -> null
++                                    }
++                                    if (cursor != null) {
++                                        onAction(KeyAction.MoveSelectionCursorAction(cursor, count))
++                                        repeat(count.absoluteValue) {
++                                            InputFeedbacks.spaceSwipeCursorHapticFeedback(view)
++                                        }
++                                    }
+                                 }
+                                 true
++                            } else when (count) {
++                                0 -> false
++                                else -> {
++                                    val sym =
++                                        if (count > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
++                                    val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
++                                    repeat(count.absoluteValue) {
++                                        onAction(action)
++                                        InputFeedbacks.spaceSwipeCursorHapticFeedback(view)
++                                    }
++                                    true
++                                }
+                             }
+                         }
+-                        else -> false
+                     }
+                 }
+             } else if (def is BackspaceKey) {
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CommonKeyActionListener.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CommonKeyActionListener.kt
+index 3847b97f..902b98c1 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CommonKeyActionListener.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CommonKeyActionListener.kt
+@@ -21,11 +21,13 @@ import org.fcitx.fcitx5.android.input.dialog.InputMethodPickerDialog
+ import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener.BackspaceSwipeState.Reset
+ import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener.BackspaceSwipeState.Selection
+ import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener.BackspaceSwipeState.Stopped
++import org.fcitx.fcitx5.android.input.keyboard.KeyAction.BeginSelectionModeAction
+ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.CommitAction
+ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.DeleteSelectionAction
+ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.FcitxKeyAction
+ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.LangSwitchAction
+ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.MoveSelectionAction
++import org.fcitx.fcitx5.android.input.keyboard.KeyAction.MoveSelectionCursorAction
+ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.PickerSwitchAction
+ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.QuickPhraseAction
+ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.ShowInputMethodPickerAction
+@@ -151,6 +153,8 @@ class CommonKeyActionListener :
+                         Reset -> {}
+                     }
+                 }
++                is BeginSelectionModeAction -> service.beginSelectionMode()
++                is MoveSelectionCursorAction -> service.moveSelectionCursor(action.cursor, action.offset)
+                 is DeleteSelectionAction -> {
+                     when (backspaceSwipeState) {
+                         Stopped -> {}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt
+index e088fbc4..4ea33fe2 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt
+@@ -69,6 +69,8 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
+     var swipeRepeatEnabled = false
+     var swipeThresholdX = 24f
+     var swipeThresholdY = 24f
++    var swipeThresholdXProvider: (() -> Float)? = null
++    var swipeHoldDurationProvider: (() -> Long)? = null
+ 
+     private var swipeRepeatTriggered = false
+     private var swipeLastX = -1f
+@@ -232,6 +234,12 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
+                     }
+                 }
+                 if (!swipeEnabled || longPressTriggered || repeatStarted) return true
++                val holdDuration = swipeHoldDurationProvider?.invoke() ?: 0L
++                if (holdDuration > 0 && event.eventTime - event.downTime < holdDuration) {
++                    swipeLastX = x
++                    swipeLastY = y
++                    return true
++                }
+                 val countX = consumeSwipe(x, SwipeAxis.X)
+                 val countY = consumeSwipe(y, SwipeAxis.Y)
+                 dispatchGestureEvent(GestureType.Move, x, y, countX, countY)
+@@ -268,7 +276,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
+         when (axis) {
+             SwipeAxis.X -> {
+                 unconsumed = current - swipeLastX + swipeXUnconsumed
+-                threshold = swipeThresholdX
++                threshold = swipeThresholdXProvider?.invoke() ?: swipeThresholdX
+             }
+             SwipeAxis.Y -> {
+                 unconsumed = current - swipeLastY + swipeYUnconsumed
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyAction.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyAction.kt
+index 192cfbad..4faaca5e 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyAction.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyAction.kt
+@@ -35,6 +35,15 @@ sealed class KeyAction {
+ 
+     data class MoveSelectionAction(val start: Int = 0, val end: Int = 0) : KeyAction()
+ 
++    enum class SelectionCursor { First, Second }
++
++    data object BeginSelectionModeAction : KeyAction()
++
++    data class MoveSelectionCursorAction(
++        val cursor: SelectionCursor,
++        val offset: Int
++    ) : KeyAction()
++
+     data class DeleteSelectionAction(val totalCnt: Int = 0) : KeyAction()
+ 
+     data class PickerSwitchAction(val key: PickerWindow.Key? = null) : KeyAction()
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/KeyboardSettingsFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/KeyboardSettingsFragment.kt
+index f8f2778e..e5cd1e39 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/KeyboardSettingsFragment.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/KeyboardSettingsFragment.kt
+@@ -4,7 +4,35 @@
+  */
+ package org.fcitx.fcitx5.android.ui.main.settings.behavior
+ 
++import androidx.preference.Preference
++import androidx.preference.PreferenceCategory
++import androidx.preference.PreferenceScreen
++import org.fcitx.fcitx5.android.R
+ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+ import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceFragment
+ 
+-class KeyboardSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance().keyboard)
++class KeyboardSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance().keyboard) {
++
++    override fun onPreferenceUiCreated(screen: PreferenceScreen) {
++        val keyboardPrefs = AppPrefs.getInstance().keyboard
++        val category = PreferenceCategory(requireContext()).apply {
++            key = "space_swipe_cursor_section"
++            setTitle(R.string.space_swipe_cursor_section)
++            isIconSpaceReserved = false
++            isSingleLineTitle = false
++        }
++        screen.addPreference(category)
++        listOf(
++            keyboardPrefs.spaceSwipeMoveCursor,
++            keyboardPrefs.spaceSwipeMoveCursorHaptic,
++            keyboardPrefs.spaceSwipeCursorVibrationAmplitude,
++            keyboardPrefs.spaceSwipeCursorHoldDuration,
++            keyboardPrefs.spaceSwipeCursorThreshold
++        ).forEach { pref ->
++            screen.findPreference<Preference>(pref.key)?.let {
++                screen.removePreference(it)
++                category.addPreference(it)
++            }
++        }
++    }
++}
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index fe1fd3a0..57487412 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -198,6 +198,11 @@
+     <string name="notification_permission_title">No Notification Permission</string>
+     <string name="toolbar_num_row_on_password">Show number row on toolbar when inputting password</string>
+     <string name="space_long_press_behavior">Space key long press behavior</string>
++    <string name="space_swipe_cursor_section">Space key swipe cursor</string>
++    <string name="space_swipe_cursor_haptic">Space swipe cursor haptic</string>
++    <string name="space_swipe_cursor_vibration_amplitude">Space swipe cursor vibration amplitude</string>
++    <string name="space_swipe_cursor_hold_duration">Space swipe cursor hold duration</string>
++    <string name="space_swipe_cursor_threshold">Space swipe cursor threshold</string>
+     <string name="space_behavior_none">None</string>
+     <string name="space_behavior_enumerate">Enumerate input methods</string>
+     <string name="space_behavior_activate">Toggle input method activate state</string>

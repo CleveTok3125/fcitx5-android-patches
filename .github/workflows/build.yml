@@ -1,0 +1,177 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [master, main]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      upstream_repository:
+        description: Upstream repository (owner/name); empty uses pinned value
+        required: false
+        type: string
+      upstream_ref:
+        description: Upstream commit, tag, or branch; empty uses pinned value
+        required: false
+        type: string
+      release_tag:
+        description: Release tag to create or update; empty builds artifacts only
+        required: false
+        type: string
+      version_name:
+        description: Override versionName; defaults to release tag or upstream git describe
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout patches
+        uses: actions/checkout@v7
+
+      - name: Resolve upstream
+        id: upstream
+        env:
+          INPUT_UPSTREAM_REPOSITORY: ${{ inputs.upstream_repository }}
+          INPUT_UPSTREAM_REF: ${{ inputs.upstream_ref }}
+        run: |
+          set -euo pipefail
+          source upstream.env
+          repository="${INPUT_UPSTREAM_REPOSITORY:-$UPSTREAM_REPOSITORY}"
+          ref="${INPUT_UPSTREAM_REF:-$UPSTREAM_REF}"
+          echo "repository=$repository" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout upstream
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ steps.upstream.outputs.repository }}
+          ref: ${{ steps.upstream.outputs.ref }}
+          path: upstream
+          fetch-depth: 0
+          submodules: false
+
+      - name: Resolve build metadata
+        id: meta
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+          release_tag=""
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            release_tag="${GITHUB_REF_NAME}"
+          elif [ -n "${INPUT_RELEASE_TAG:-}" ]; then
+            release_tag="${INPUT_RELEASE_TAG}"
+          fi
+          version_name="${INPUT_VERSION_NAME:-}"
+          if [ -z "$version_name" ] && [ -n "$release_tag" ]; then
+            version_name="${release_tag#v}"
+          fi
+          echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
+          echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
+
+      - name: Apply patches
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          patches=(patches/*.patch)
+          if [ "${#patches[@]}" -eq 0 ]; then
+            echo "::error::No patches found in patches/"
+            exit 1
+          fi
+          for patch in "${patches[@]}"; do
+            echo "Applying $patch"
+            git -C upstream apply --index "$GITHUB_WORKSPACE/$patch"
+          done
+          git -C upstream submodule sync --recursive
+          git -C upstream submodule update --init --recursive --jobs 4
+
+      - name: Validate signing secrets for release
+        if: steps.meta.outputs.release_tag != ''
+        env:
+          SIGN_KEY_BASE64: ${{ secrets.SIGN_KEY_BASE64 }}
+          SIGN_KEY_PWD: ${{ secrets.SIGN_KEY_PWD }}
+          SIGN_KEY_ALIAS: ${{ secrets.SIGN_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          for name in SIGN_KEY_BASE64 SIGN_KEY_PWD SIGN_KEY_ALIAS; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing repository secret: $name"
+              exit 1
+            fi
+          done
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android environment
+        uses: android-actions/setup-android@v4
+        with:
+          packages: cmake;3.31.6
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y extra-cmake-modules gettext
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build release APKs
+        working-directory: upstream
+        env:
+          SIGN_KEY_BASE64: ${{ secrets.SIGN_KEY_BASE64 }}
+          SIGN_KEY_PWD: ${{ secrets.SIGN_KEY_PWD }}
+          SIGN_KEY_ALIAS: ${{ secrets.SIGN_KEY_ALIAS }}
+          BUILD_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          BUILD_COMMIT_HASH: ${{ github.sha }}
+        run: |
+          ./gradlew :app:assembleRelease :assembleReleasePlugins
+
+      - name: Collect APKs
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find upstream/app/build/outputs/apk/release upstream/plugin/*/build/outputs/apk/release \
+            -maxdepth 1 -type f -name '*.apk' -exec cp -t dist {} +
+          count=$(find dist -maxdepth 1 -type f -name '*.apk' | wc -l)
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No APKs produced"
+            exit 1
+          fi
+          ls -lh dist
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-apks-${{ github.run_number }}
+          path: dist/*.apk
+
+      - name: Publish GitHub release
+        if: steps.meta.outputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/*.apk --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/*.apk \
+              --title "$RELEASE_TAG" \
+              --target "$GITHUB_SHA" \
+              --generate-notes
+          fi

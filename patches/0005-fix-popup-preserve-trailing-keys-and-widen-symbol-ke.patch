@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CleveTok3125 <CleveTok3125@gmail.com>
+Date: Fri, 18 Sep 2026 14:17:15 +0700
+Subject: [PATCH 5/7] fix(popup): preserve trailing keys and widen symbol key
+
+Use ceil for popup grid columns so trailing keys are not dropped, and widen ")" on the symbol page. Expose picker density for per-key width overrides.
+---
+ .../android/input/picker/PickerPageUi.kt      | 16 +++++++++++++-
+ .../input/picker/PickerPagesAdapter.kt        | 21 +++++++++++++++++++
+ .../android/input/popup/PopupKeyboardUi.kt    |  4 +++-
+ 3 files changed, 39 insertions(+), 2 deletions(-)
+
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/picker/PickerPageUi.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/picker/PickerPageUi.kt
+index b1a0f3e6..eb9c1056 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/picker/PickerPageUi.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/picker/PickerPageUi.kt
+@@ -49,7 +49,7 @@ import splitties.views.dsl.core.matchParent
+ class PickerPageUi(
+     override val ctx: Context,
+     theme: Theme,
+-    density: Density,
++    private val density: Density,
+     bordered: Boolean = false
+ ) : Ui {
+ 
+@@ -239,6 +239,20 @@ class PickerPageUi(
+         }
+     }
+ 
++    /**
++     * Apply per-index key width overrides (fraction of parent width).
++     * Indices absent from [widths] fall back to the uniform grid width.
++     * Must be called on every bind because ViewHolders are recycled.
++     */
++    fun applyKeyWidths(widths: Map<Int, Float>) {
++        val uniform = 1f / density.columnCount
++        keyViews.forEachIndexed { i, keyView ->
++            keyView.updateLayoutParams<ConstraintLayout.LayoutParams> {
++                matchConstraintPercentWidth = widths[i] ?: uniform
++            }
++        }
++    }
++
+     private fun onItemClick(item: String) {
+         keyActionListener?.onKeyAction(CommitAction(item), Source.Keyboard)
+     }
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/picker/PickerPagesAdapter.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/picker/PickerPagesAdapter.kt
+index 2966da4b..1180faf0 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/picker/PickerPagesAdapter.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/picker/PickerPagesAdapter.kt
+@@ -7,6 +7,7 @@ package org.fcitx.fcitx5.android.input.picker
+ import android.annotation.SuppressLint
+ import android.view.ViewGroup
+ import androidx.recyclerview.widget.RecyclerView
++import org.fcitx.fcitx5.android.R
+ import org.fcitx.fcitx5.android.data.RecentlyUsed
+ import org.fcitx.fcitx5.android.data.theme.Theme
+ import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
+@@ -105,8 +106,28 @@ class PickerPagesAdapter(
+         if (position == 0) {
+             // RecentlyUsed content should be displayed as-is, without popups
+             holder.ui.setItems(recentlyUsed.items)
++            holder.ui.applyKeyWidths(emptyMap())
+         } else {
+             holder.ui.setItems(pages[position], policy)
++            holder.ui.applyKeyWidths(symbolParenWidths(position))
++        }
++    }
++
++    /**
++     * Make ")" on the first page of the "1?#" symbol category as wide as L
++     * on the text keyboard (0.15f), shrinking the rest of its row to fit.
++     * Returns an empty map for every other page.
++     */
++    private fun symbolParenWidths(position: Int): Map<Int, Float> {
++        if (density != PickerPageUi.Density.High) return emptyMap()
++        val categoryIndex = getCategoryIndexOfPage(position)
++        val category = categories.getOrNull(categoryIndex)?.first ?: return emptyMap()
++        if (category.icon != R.drawable.symbol_number_punctuation) return emptyMap()
++        if (position != getRangeOfCategoryIndex(categoryIndex).first) return emptyMap()
++        if (pages.getOrNull(position)?.getOrNull(19) != ")") return emptyMap()
++        return buildMap {
++            for (i in 10..18) put(i, 0.85f / 9f)
++            put(19, 0.15f)
+         }
+     }
+ 
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/popup/PopupKeyboardUi.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/popup/PopupKeyboardUi.kt
+index f7ba9c4d..fb1afcdc 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/popup/PopupKeyboardUi.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/popup/PopupKeyboardUi.kt
+@@ -92,7 +92,9 @@ class PopupKeyboardUi(
+     init {
+         val keyCount: Float = keys.size.toFloat()
+         rowCount = ceil(keyCount / 5).toInt()
+-        columnCount = (keyCount / rowCount).roundToInt()
++        // use ceil (not round) so the grid always has enough cells;
++        // otherwise trailing keys are silently dropped (e.g. ệ/ự in 13-item presets)
++        columnCount = ceil(keyCount / rowCount).toInt()
+ 
+         focusRow = 0
+         focusColumn = calcInitialFocusedColumn(columnCount, keyWidth, outerBounds, triggerBounds)

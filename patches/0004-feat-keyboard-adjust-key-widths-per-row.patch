@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CleveTok3125 <CleveTok3125@gmail.com>
+Date: Tue, 21 Jul 2026 22:52:33 +0700
+Subject: [PATCH 4/7] feat(keyboard): adjust key widths per row
+
+Add per-key width overrides and customize the text keyboard rows.
+---
+ .../android/input/keyboard/KeyDefPreset.kt    |  8 ++-
+ .../android/input/keyboard/TextKeyboard.kt    | 58 +++++++++----------
+ 2 files changed, 35 insertions(+), 31 deletions(-)
+
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyDefPreset.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyDefPreset.kt
+index c3313418..415af911 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyDefPreset.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/KeyDefPreset.kt
+@@ -42,6 +42,7 @@ class SymbolKey(
+ class AlphabetKey(
+     val character: String,
+     val punctuation: String,
++    percentWidth: Float = 0.1f,
+     variant: Variant = Variant.Normal,
+     popup: Array<Popup>? = null
+ ) : KeyDef(
+@@ -49,6 +50,7 @@ class AlphabetKey(
+         displayText = character,
+         altText = punctuation,
+         textSize = 23f,
++        percentWidth = percentWidth,
+         variant = variant
+     ),
+     setOf(
+@@ -93,11 +95,13 @@ class AlphabetDigitKey(
+     )
+ }
+ 
+-class CapsKey : KeyDef(
++class CapsKey(
++    percentWidth: Float = 0.1f
++) : KeyDef(
+     Appearance.Image(
+         src = R.drawable.ic_capslock_none,
+         viewId = R.id.button_caps,
+-        percentWidth = 0.15f,
++        percentWidth = percentWidth,
+         variant = Variant.Alternative
+     ),
+     setOf(
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/TextKeyboard.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/TextKeyboard.kt
+index 368cf6cd..989a9060 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/TextKeyboard.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/TextKeyboard.kt
+@@ -32,38 +32,38 @@ class TextKeyboard(
+ 
+         val Layout: List<List<KeyDef>> = listOf(
+             listOf(
+-                AlphabetKey("Q", "1"),
+-                AlphabetKey("W", "2"),
+-                AlphabetKey("E", "3"),
+-                AlphabetKey("R", "4"),
+-                AlphabetKey("T", "5"),
+-                AlphabetKey("Y", "6"),
+-                AlphabetKey("U", "7"),
+-                AlphabetKey("I", "8"),
+-                AlphabetKey("O", "9"),
+-                AlphabetKey("P", "0")
++                AlphabetKey("Q", "1", 0.1f),
++                AlphabetKey("W", "2", 0.1f),
++                AlphabetKey("E", "3", 0.1f),
++                AlphabetKey("R", "4", 0.1f),
++                AlphabetKey("T", "5", 0.1f),
++                AlphabetKey("Y", "6", 0.09f),
++                AlphabetKey("U", "7", 0.09f),
++                AlphabetKey("I", "8", 0.115f),
++                AlphabetKey("O", "9", 0.115f),
++                AlphabetKey("P", "0", 0.09f)
+             ),
+             listOf(
+-                AlphabetKey("A", "@"),
+-                AlphabetKey("S", "*"),
+-                AlphabetKey("D", "+"),
+-                AlphabetKey("F", "-"),
+-                AlphabetKey("G", "="),
+-                AlphabetKey("H", "/"),
+-                AlphabetKey("J", "#"),
+-                AlphabetKey("K", "("),
+-                AlphabetKey("L", ")")
++                AlphabetKey("A", "@", 0.12f),
++                AlphabetKey("S", "*", 0.46f/4f),
++                AlphabetKey("D", "+", 0.09f),
++                AlphabetKey("F", "-", 0.46f/4f),
++                AlphabetKey("G", "=", 0.46f/4f),
++                AlphabetKey("H", "/", 0.46f/4f),
++                AlphabetKey("J", "#", 0.09f),
++                AlphabetKey("K", "(", 0.09f),
++                AlphabetKey("L", ")", 0.15f)
+             ),
+             listOf(
+-                CapsKey(),
+-                AlphabetKey("Z", "'"),
+-                AlphabetKey("X", ":"),
+-                AlphabetKey("C", "\""),
+-                AlphabetKey("V", "?"),
+-                AlphabetKey("B", "!"),
+-                AlphabetKey("N", "~"),
+-                AlphabetKey("M", "\\"),
+-                BackspaceKey()
++                CapsKey(0.12f),
++                AlphabetKey("Z", "'", 0.09f),
++                AlphabetKey("X", ":", 0.09f),
++                AlphabetKey("C", "\"", 0.37f/3f),
++                AlphabetKey("V", "?", 0.09f),
++                AlphabetKey("B", "!", 0.09f),
++                AlphabetKey("N", "~", 0.37f/3f),
++                AlphabetKey("M", "\\", 0.37f/3f),
++                BackspaceKey(0.15f)
+             ),
+             listOf(
+                 LayoutSwitchKey("?123", ""),
+@@ -258,4 +258,4 @@ class TextKeyboard(
+         }
+     }
+ 
+-}
+\ No newline at end of file
++}

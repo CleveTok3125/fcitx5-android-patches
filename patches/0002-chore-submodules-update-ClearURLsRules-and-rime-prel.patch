@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CleveTok3125 <CleveTok3125@gmail.com>
+Date: Wed, 6 May 2026 09:28:45 +0700
+Subject: [PATCH 2/7] chore(submodules): update ClearURLsRules and rime-prelude
+
+---
+ plugin/clipboard-filter/ClearURLsRules | 2 +-
+ plugin/rime/src/main/cpp/rime-prelude  | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/plugin/clipboard-filter/ClearURLsRules b/plugin/clipboard-filter/ClearURLsRules
+index 11086f40..9317c06b 160000
+--- a/plugin/clipboard-filter/ClearURLsRules
++++ b/plugin/clipboard-filter/ClearURLsRules
+@@ -1 +1 @@
+-Subproject commit 11086f40512774dcadef54079f1ba023bfacf940
++Subproject commit 9317c06bf56ae3b447f56c14dc2e03a68ab53dee
+diff --git a/plugin/rime/src/main/cpp/rime-prelude b/plugin/rime/src/main/cpp/rime-prelude
+index 082425ea..db691d24 160000
+--- a/plugin/rime/src/main/cpp/rime-prelude
++++ b/plugin/rime/src/main/cpp/rime-prelude
+@@ -1 +1 @@
+-Subproject commit 082425ea0684bca36474415d4a0e8db9b016487e
++Subproject commit db691d2420b8e656a79692a94f9db0fb3e7aa12b

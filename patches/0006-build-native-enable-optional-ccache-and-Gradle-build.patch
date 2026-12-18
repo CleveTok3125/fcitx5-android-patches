@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CleveTok3125 <CleveTok3125@gmail.com>
+Date: Fri, 18 Sep 2026 14:24:59 +0700
+Subject: [PATCH 6/7] build(native): enable optional ccache and Gradle build
+ cache
+
+Enable ccache for native builds when CCACHE_DIR is set and turn on the
+Gradle build cache.
+---
+ .../src/main/kotlin/NativeBaseConventionPlugin.kt  | 14 +++++++++++---
+ gradle.properties                                  |  3 +++
+ 2 files changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/build-logic/convention/src/main/kotlin/NativeBaseConventionPlugin.kt b/build-logic/convention/src/main/kotlin/NativeBaseConventionPlugin.kt
+index 72a82f35..3c692b92 100644
+--- a/build-logic/convention/src/main/kotlin/NativeBaseConventionPlugin.kt
++++ b/build-logic/convention/src/main/kotlin/NativeBaseConventionPlugin.kt
+@@ -24,12 +24,20 @@ open class NativeBaseConventionPlugin : Plugin<Project> {
+                 @Suppress("UnstableApiUsage")
+                 externalNativeBuild {
+                     cmake {
++                    arguments(
++                        "-DANDROID_STL=c++_shared",
++                        "-DVERSION_NAME=${Versions.baseVersionName}",
++                        "-DPREBUILT_DIR=${prebuiltDir.absolutePath}"
++                    )
++                    // Use ccache only when explicitly requested via CCACHE_DIR
++                    // (e.g. docker build); local and CI builds are unaffected.
++                    if (!System.getenv("CCACHE_DIR").isNullOrEmpty()) {
+                         arguments(
+-                            "-DANDROID_STL=c++_shared",
+-                            "-DVERSION_NAME=${Versions.baseVersionName}",
+-                            "-DPREBUILT_DIR=${prebuiltDir.absolutePath}"
++                            "-DCMAKE_C_COMPILER_LAUNCHER=ccache",
++                            "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+                         )
+                     }
++                    }
+                 }
+             }
+             externalNativeBuild.apply {
+diff --git a/gradle.properties b/gradle.properties
+index 6d7ce512..9061d882 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -11,6 +11,9 @@ org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8 -XX:+UseParallelGC
+ # This option should only be used with decoupled projects. More details, visit
+ # http://www.gradle.org/docs/current/userguide/multi_project_builds.html#sec:decoupled_projects
+ # org.gradle.parallel=true
++# Reuse task outputs across builds; cache lives in GRADLE_USER_HOME,
++# which is persisted via a mounted volume in docker builds.
++org.gradle.caching=true
+ # AndroidX package structure to make it clearer which packages are bundled with the
+ # Android operating system, and which are packaged with your app"s APK
+ # https://developer.android.com/topic/libraries/support-library/androidx-rn
