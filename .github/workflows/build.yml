@@ -183,9 +183,10 @@ jobs:
           set -euo pipefail
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/*.apk --clobber
-          else
-            gh release create "$RELEASE_TAG" dist/*.apk \
-              --title "$RELEASE_TAG" \
-              --target "$GITHUB_SHA" \
-              --generate-notes
+            exit 0
           fi
+          create_args=(--title "$RELEASE_TAG" --generate-notes)
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+            create_args+=(--target "$GITHUB_SHA")
+          fi
+          gh release create "$RELEASE_TAG" dist/*.apk "${create_args[@]}"
