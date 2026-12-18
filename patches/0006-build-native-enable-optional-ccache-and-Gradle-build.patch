@@ -1,21 +1,20 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: CleveTok3125 <CleveTok3125@gmail.com>
 Date: Fri, 18 Sep 2026 14:24:59 +0700
-Subject: [PATCH 6/7] build(native): enable optional ccache and Gradle build
- cache
+Subject: [PATCH] build(native): enable optional ccache and Gradle build cache
 
 Enable ccache for native builds when CCACHE_DIR is set and turn on the
 Gradle build cache.
 ---
- .../src/main/kotlin/NativeBaseConventionPlugin.kt  | 14 +++++++++++---
- gradle.properties                                  |  3 +++
- 2 files changed, 14 insertions(+), 3 deletions(-)
+ .../src/main/kotlin/NativeBaseConventionPlugin.kt   | 13 ++++++++++---
+ gradle.properties                                   |  3 +++
+ 2 files changed, 13 insertions(+), 3 deletions(-)
 
 diff --git a/build-logic/convention/src/main/kotlin/NativeBaseConventionPlugin.kt b/build-logic/convention/src/main/kotlin/NativeBaseConventionPlugin.kt
-index 72a82f35..3c692b92 100644
+index 72a82f35..d64b4078 100644
 --- a/build-logic/convention/src/main/kotlin/NativeBaseConventionPlugin.kt
 +++ b/build-logic/convention/src/main/kotlin/NativeBaseConventionPlugin.kt
-@@ -24,12 +24,20 @@ open class NativeBaseConventionPlugin : Plugin<Project> {
+@@ -24,12 +24,19 @@ open class NativeBaseConventionPlugin : Plugin<Project> {
                  @Suppress("UnstableApiUsage")
                  externalNativeBuild {
                      cmake {
@@ -24,8 +23,7 @@ index 72a82f35..3c692b92 100644
 +                        "-DVERSION_NAME=${Versions.baseVersionName}",
 +                        "-DPREBUILT_DIR=${prebuiltDir.absolutePath}"
 +                    )
-+                    // Use ccache only when explicitly requested via CCACHE_DIR
-+                    // (e.g. docker build); local and CI builds are unaffected.
++                    // Use ccache when explicitly requested via CCACHE_DIR.
 +                    if (!System.getenv("CCACHE_DIR").isNullOrEmpty()) {
                          arguments(
 -                            "-DANDROID_STL=c++_shared",

@@ -125,10 +125,21 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y extra-cmake-modules gettext
+          sudo apt-get install -y ccache extra-cmake-modules gettext
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
+
+      - name: Prepare ccache directory
+        run: mkdir -p .ccache
+
+      - name: Cache ccache
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ hashFiles('patches/**', 'upstream.env') }}
+          restore-keys: |
+            ccache-${{ runner.os }}-
 
       - name: Build release APKs
         working-directory: upstream
@@ -138,6 +149,9 @@ jobs:
           SIGN_KEY_ALIAS: ${{ secrets.SIGN_KEY_ALIAS }}
           BUILD_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
           BUILD_COMMIT_HASH: ${{ github.sha }}
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_MAXSIZE: 1G
+          CCACHE_COMPILERCHECK: content
         run: |
           ./gradlew :app:assembleRelease :assembleReleasePlugins
 
