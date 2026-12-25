@@ -171,7 +171,7 @@ jobs:
           fi
           ls -lh dist
           apks=$(find dist -maxdepth 1 -type f -name '*.apk' -printf '%f\n' \
-            | sort | jq -R -s 'split("\n") | map(select(length > 0))')
+            | sort | jq -cR -s 'split("\n") | map(select(length > 0))')
           echo "apks=$apks" >> "$GITHUB_OUTPUT"
 
       - name: Save APKs
