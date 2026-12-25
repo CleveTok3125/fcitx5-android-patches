@@ -8,13 +8,13 @@ cursor and selection movement. Both switches default to off and keep
 haptic feedback tied to threshold crossings.
 ---
  .../fcitx5/android/data/prefs/AppPrefs.kt     | 10 +++++
- .../android/input/keyboard/BaseKeyboard.kt    | 26 ++++++++++-
- .../input/keyboard/CustomGestureView.kt       | 43 ++++++++++++++++--
- .../input/keyboard/SpaceSwipeAcceleration.kt  | 25 +++++++++++
+ .../android/input/keyboard/BaseKeyboard.kt    | 19 +++++++-
+ .../input/keyboard/CustomGestureView.kt       | 43 +++++++++++++++++--
+ .../input/keyboard/SpaceSwipeAcceleration.kt  | 20 +++++++++
  .../behavior/KeyboardSettingsFragment.kt      |  2 +
  app/src/main/res/values/strings.xml           |  2 +
- .../keyboard/SpaceSwipeAccelerationTest.kt    | 45 +++++++++++++++++++
- 7 files changed, 147 insertions(+), 6 deletions(-)
+ .../keyboard/SpaceSwipeAccelerationTest.kt    | 42 ++++++++++++++++++
+ 7 files changed, 132 insertions(+), 6 deletions(-)
  create mode 100644 app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/SpaceSwipeAcceleration.kt
  create mode 100644 app/src/test/java/org/fcitx/fcitx5/android/input/keyboard/SpaceSwipeAccelerationTest.kt
 
@@ -40,7 +40,7 @@ index 6bbe5aed..93ef2cfb 100644
              R.string.space_swipe_cursor_haptic,
              "space_swipe_cursor_haptic",
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
-index 5b8281ad..95c64a2f 100644
+index 5b8281ad..47a5f126 100644
 --- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/BaseKeyboard.kt
 @@ -55,6 +55,8 @@ abstract class BaseKeyboard(
@@ -52,24 +52,13 @@ index 5b8281ad..95c64a2f 100644
  
      private val spaceSwipeMoveCursor = prefs.keyboard.spaceSwipeMoveCursor
      private val spaceKeys = mutableListOf<KeyView>()
-@@ -72,6 +74,7 @@ abstract class BaseKeyboard(
- 
-     private val selectionSwipeThreshold = dp(10f)
-     private val inputSwipeThreshold = dp(36f)
-+    private val density = context.resources.displayMetrics.density
- 
-     // a rather large threshold effectively disables swipe of the direction
-     private val disabledSwipeThreshold = dp(800f)
-@@ -201,7 +204,18 @@ abstract class BaseKeyboard(
+@@ -201,7 +203,15 @@ abstract class BaseKeyboard(
                                          else -> null
                                      }
                                      if (cursor != null) {
 -                                        onAction(KeyAction.MoveSelectionCursorAction(cursor, count))
 +                                        val accel = if (spaceSwipeSelectionAcceleration) {
-+                                            SpaceSwipeAcceleration.multiplier(
-+                                                event.velocityX,
-+                                                density
-+                                            )
++                                            SpaceSwipeAcceleration.multiplier(event.velocityX)
 +                                        } else 1
 +                                        onAction(
 +                                            KeyAction.MoveSelectionCursorAction(
@@ -80,16 +69,13 @@ index 5b8281ad..95c64a2f 100644
                                          repeat(count.absoluteValue) {
                                              InputFeedbacks.spaceSwipeCursorHapticFeedback(view)
                                          }
-@@ -214,8 +228,16 @@ abstract class BaseKeyboard(
+@@ -214,8 +224,13 @@ abstract class BaseKeyboard(
                                      val sym =
                                          if (count > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
                                      val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
 -                                    repeat(count.absoluteValue) {
 +                                    val accel = if (spaceSwipeCursorAcceleration) {
-+                                        SpaceSwipeAcceleration.multiplier(
-+                                            event.velocityX,
-+                                            density
-+                                        )
++                                        SpaceSwipeAcceleration.multiplier(event.velocityX)
 +                                    } else 1
 +                                    repeat(count.absoluteValue * accel) {
                                          onAction(action)
@@ -99,7 +85,7 @@ index 5b8281ad..95c64a2f 100644
                                      }
                                      true
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt
-index 4ea33fe2..41a97105 100644
+index 4ea33fe2..c4cbb888 100644
 --- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CustomGestureView.kt
 @@ -34,7 +34,9 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
@@ -195,15 +181,15 @@ index 4ea33fe2..41a97105 100644
      companion object {
          val longPressDelay by AppPrefs.getInstance().keyboard.longPressDelay
          const val RepeatInterval = 50L
-+        private const val SwipeVelocitySmoothing = 0.5f
++        private const val SwipeVelocitySmoothing = 0.6f
      }
  }
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/SpaceSwipeAcceleration.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/SpaceSwipeAcceleration.kt
 new file mode 100644
-index 00000000..186c7872
+index 00000000..f8c46903
 --- /dev/null
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/SpaceSwipeAcceleration.kt
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,20 @@
 +/*
 + * SPDX-License-Identifier: LGPL-2.1-or-later
 + * SPDX-FileCopyrightText: Copyright 2026 Fcitx5 for Android Contributors
@@ -216,17 +202,12 @@ index 00000000..186c7872
 +
 +internal object SpaceSwipeAcceleration {
 +
-+    private const val StartVelocityDpPerSec = 300f
-+    private const val MaxVelocityDpPerSec = 2000f
-+    private const val MaxMultiplier = 5
++    private const val MaxMultiplier = 6
++    private const val PxPerSecPerUnitSpeed = 1000f
 +
-+    fun multiplier(velocityPxPerSec: Float, density: Float): Int {
-+        if (density <= 0f) return 1
-+        val velocityDpPerSec = abs(velocityPxPerSec) / density
-+        if (velocityDpPerSec <= StartVelocityDpPerSec) return 1
-+        val progress = ((velocityDpPerSec - StartVelocityDpPerSec) /
-+                (MaxVelocityDpPerSec - StartVelocityDpPerSec)).coerceIn(0f, 1f)
-+        return 1 + (progress * (MaxMultiplier - 1)).roundToInt()
++    fun multiplier(velocityPxPerSec: Float): Int {
++        val speed = abs(velocityPxPerSec) / PxPerSecPerUnitSpeed + 1f
++        return speed.coerceIn(1f, MaxMultiplier.toFloat()).roundToInt()
 +    }
 +}
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/KeyboardSettingsFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/KeyboardSettingsFragment.kt
@@ -257,10 +238,10 @@ index 57487412..c98f90e2 100644
      <string name="space_swipe_cursor_hold_duration">Space swipe cursor hold duration</string>
 diff --git a/app/src/test/java/org/fcitx/fcitx5/android/input/keyboard/SpaceSwipeAccelerationTest.kt b/app/src/test/java/org/fcitx/fcitx5/android/input/keyboard/SpaceSwipeAccelerationTest.kt
 new file mode 100644
-index 00000000..84d06d82
+index 00000000..e6fed974
 --- /dev/null
 +++ b/app/src/test/java/org/fcitx/fcitx5/android/input/keyboard/SpaceSwipeAccelerationTest.kt
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,42 @@
 +/*
 + * SPDX-License-Identifier: LGPL-2.1-or-later
 + * SPDX-FileCopyrightText: Copyright 2026 Fcitx5 for Android Contributors
@@ -275,34 +256,31 @@ index 00000000..84d06d82
 +
 +    @Test
 +    fun slowVelocityUsesBaseMultiplier() {
-+        assertEquals(1, SpaceSwipeAcceleration.multiplier(0f, 1f))
-+        assertEquals(1, SpaceSwipeAcceleration.multiplier(299f, 1f))
-+        assertEquals(1, SpaceSwipeAcceleration.multiplier(-299f, 1f))
++        assertEquals(1, SpaceSwipeAcceleration.multiplier(0f))
++        assertEquals(1, SpaceSwipeAcceleration.multiplier(400f))
++        assertEquals(1, SpaceSwipeAcceleration.multiplier(-400f))
 +    }
 +
 +    @Test
-+    fun multiplierScalesLinearlyWithVelocity() {
-+        assertEquals(1, SpaceSwipeAcceleration.multiplier(300f, 1f))
-+        assertEquals(2, SpaceSwipeAcceleration.multiplier(725f, 1f))
-+        assertEquals(3, SpaceSwipeAcceleration.multiplier(1150f, 1f))
-+        assertEquals(4, SpaceSwipeAcceleration.multiplier(1575f, 1f))
++    fun multiplierFollowsVelocityInPixelsPerMillisecond() {
++        assertEquals(2, SpaceSwipeAcceleration.multiplier(600f))
++        assertEquals(2, SpaceSwipeAcceleration.multiplier(1000f))
++        assertEquals(3, SpaceSwipeAcceleration.multiplier(1500f))
++        assertEquals(3, SpaceSwipeAcceleration.multiplier(2000f))
++        assertEquals(4, SpaceSwipeAcceleration.multiplier(2500f))
++        assertEquals(5, SpaceSwipeAcceleration.multiplier(3500f))
++        assertEquals(6, SpaceSwipeAcceleration.multiplier(4500f))
 +    }
 +
 +    @Test
 +    fun velocityAboveMaximumIsCapped() {
-+        assertEquals(5, SpaceSwipeAcceleration.multiplier(2000f, 1f))
-+        assertEquals(5, SpaceSwipeAcceleration.multiplier(10000f, 1f))
++        assertEquals(6, SpaceSwipeAcceleration.multiplier(5000f))
++        assertEquals(6, SpaceSwipeAcceleration.multiplier(10000f))
 +    }
 +
 +    @Test
-+    fun velocityIsConvertedToDensityIndependentUnits() {
-+        assertEquals(3, SpaceSwipeAcceleration.multiplier(2300f, 2f))
-+        assertEquals(3, SpaceSwipeAcceleration.multiplier(-2300f, 2f))
-+    }
-+
-+    @Test
-+    fun invalidDensityDisablesAcceleration() {
-+        assertEquals(1, SpaceSwipeAcceleration.multiplier(5000f, 0f))
-+        assertEquals(1, SpaceSwipeAcceleration.multiplier(5000f, -1f))
++    fun negativeVelocityUsesMagnitude() {
++        assertEquals(2, SpaceSwipeAcceleration.multiplier(-600f))
++        assertEquals(3, SpaceSwipeAcceleration.multiplier(-1500f))
 +    }
 +}
