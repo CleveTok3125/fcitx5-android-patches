@@ -34,6 +34,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      apks: ${{ steps.collect.outputs.apks }}
     steps:
       - name: Checkout patches
         uses: actions/checkout@v7
@@ -156,6 +158,7 @@ jobs:
           ./gradlew :app:assembleRelease :assembleReleasePlugins
 
       - name: Collect APKs
+        id: collect
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -167,12 +170,15 @@ jobs:
             exit 1
           fi
           ls -lh dist
+          apks=$(find dist -maxdepth 1 -type f -name '*.apk' -printf '%f\n' \
+            | sort | jq -R -s 'split("\n") | map(select(length > 0))')
+          echo "apks=$apks" >> "$GITHUB_OUTPUT"
 
-      - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v7
+      - name: Save APKs
+        uses: actions/cache/save@v6
         with:
-          name: release-apks-${{ github.run_number }}
-          path: dist/*.apk
+          path: dist
+          key: release-apks-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Publish GitHub release
         if: steps.meta.outputs.release_tag != ''
@@ -190,3 +196,25 @@ jobs:
             create_args+=(--target "$GITHUB_SHA")
           fi
           gh release create "$RELEASE_TAG" dist/*.apk "${create_args[@]}"
+
+  upload-artifacts:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        apk: ${{ fromJson(needs.build.outputs.apks) }}
+    steps:
+      - name: Restore APKs
+        uses: actions/cache/restore@v6
+        with:
+          path: dist
+          key: release-apks-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/${{ matrix.apk }}
+          archive: false
+          if-no-files-found: error
