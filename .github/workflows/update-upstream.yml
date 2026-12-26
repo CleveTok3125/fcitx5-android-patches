@@ -1,0 +1,103 @@
+name: Update upstream
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: update-upstream
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout patches
+        uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.UPSTREAM_UPDATE_TOKEN || github.token }}
+
+      - name: Find latest stable upstream tag
+        id: find
+        run: |
+          set -euo pipefail
+          source upstream.env
+          repository="$UPSTREAM_REPOSITORY"
+          pinned_ref="$UPSTREAM_REF"
+          upstream_dir="$RUNNER_TEMP/upstream-repo"
+          git clone --filter=blob:none --no-checkout --quiet \
+            "https://github.com/${repository}.git" "$upstream_dir"
+          latest_tag=""
+          while IFS= read -r tag; do
+            if [[ "$tag" =~ ^v?[0-9]+(\.[0-9]+)*$ ]]; then
+              latest_tag="$tag"
+              break
+            fi
+          done < <(git -C "$upstream_dir" tag --list --sort=-v:refname)
+          if [ -z "$latest_tag" ]; then
+            echo "::error::No stable version tags found in $repository"
+            exit 1
+          fi
+          tag_sha=$(git -C "$upstream_dir" rev-parse "${latest_tag}^{commit}")
+          if ! pin_sha=$(git -C "$upstream_dir" rev-parse --verify --quiet "${pinned_ref}^{commit}"); then
+            pin_sha=$(git -C "$upstream_dir" rev-parse --verify --quiet "origin/${pinned_ref}^{commit}")
+          fi
+          echo "repository=$repository" >> "$GITHUB_OUTPUT"
+          echo "tag=$latest_tag" >> "$GITHUB_OUTPUT"
+          echo "tag_sha=$tag_sha" >> "$GITHUB_OUTPUT"
+          if git -C "$upstream_dir" merge-base --is-ancestor "$tag_sha" "$pin_sha"; then
+            echo "Upstream $repository pin already contains $latest_tag"
+            echo "update=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Upstream $repository has new stable tag $latest_tag ($tag_sha)"
+            echo "update=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open update pull request
+        if: steps.find.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_UPDATE_TOKEN || github.token }}
+          UPDATE_TOKEN: ${{ secrets.UPSTREAM_UPDATE_TOKEN }}
+          REPOSITORY: ${{ steps.find.outputs.repository }}
+          TAG: ${{ steps.find.outputs.tag }}
+          TAG_SHA: ${{ steps.find.outputs.tag_sha }}
+        run: |
+          set -euo pipefail
+          branch="update-upstream/${TAG}"
+          existing=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" \
+            --state open --json number --jq '.[].number')
+          if [ -n "$existing" ]; then
+            echo "Open pull request already exists for $branch: #$existing"
+            exit 0
+          fi
+          sed -i "s/^UPSTREAM_REF=.*/UPSTREAM_REF=${TAG_SHA}/" upstream.env
+          if git diff --quiet -- upstream.env; then
+            echo "upstream.env is already pinned to $TAG_SHA"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add upstream.env
+          git commit -m "chore(upstream): bump to ${TAG}"
+          git push origin "HEAD:refs/heads/${branch}"
+          body=$(cat <<EOF
+          ## Summary
+          - Pin \`upstream.env\` to ${REPOSITORY} tag ${TAG} (${TAG_SHA}).
+
+          ## Verification
+          - Patch application and release build run in the build workflow.
+          EOF
+          )
+          gh pr create --repo "$GITHUB_REPOSITORY" --head "$branch" \
+            --title "chore(upstream): bump to ${TAG}" --body "$body"
+          if [ -z "${UPDATE_TOKEN:-}" ]; then
+            echo "::warning::UPSTREAM_UPDATE_TOKEN is not configured; dispatching build workflow on $branch"
+            gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+          fi
